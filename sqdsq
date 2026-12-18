@@ -5409,6 +5409,7 @@
                 Model = properties.Model; -- can be an id or a model
                 Scale = properties.Scale or 1; -- This is used for scaling models. 
                 ModelOffset = properties.ModelOffset or 1; -- offsetting large models or irregular bounding sized models. Especially well paired with scaling for best looks hehe
+                Yaw = properties.Yaw or 0; -- start rotation; 180 makes a character face the camera
                 VisualizedModel;
                 Options = {};
                 Chams = properties.Chams or false; -- Kinda hardcoded in since math is kinda poopy
@@ -7301,23 +7302,53 @@
             end
 
             -- Viewport frame
-            if type(Cfg.Model) == "string" then 
-                Cfg.VisualizedModel = game:GetObjects(Cfg.Model)[1]
-                Cfg.VisualizedModel.Parent = Items.ViewportFrame
-            elseif type(Cfg.Model) == "userdata" and Cfg.Model:IsA("Model") then 
-                Cfg.Model.Archivable = true 
-                Cfg.VisualizedModel = Cfg.Model:Clone()
-                Cfg.VisualizedModel:ScaleTo(Cfg.Scale)
-                Cfg.VisualizedModel.Parent = Items.ViewportFrame
+            local DefaultAngle = CFrame.Angles(0, math.rad(Cfg.Yaw), 0)
+
+            local function PrepareModel(model)
+                if type(model) == "string" then
+                    local ok, objects = pcall(function() return game:GetObjects(model) end)
+                    local object = ok and objects and objects[1]
+                    if object and object:IsA("Model") then
+                        return object
+                    end
+                elseif type(model) == "userdata" and pcall(function() return model:IsA("Model") end) then
+                    model.Archivable = true
+                    local ok, clone = pcall(function() return model:Clone() end)
+                    if ok and clone then
+                        pcall(function() clone:ScaleTo(Cfg.Scale) end)
+                        return clone
+                    end
+                end
+                return nil
             end
 
-            Cfg.VisualizedModel:SetPrimaryPartCFrame(CFrame.new(Vector3.new(0, Cfg.ModelOffset, -8)))
+            local function AttachModel(model)
+                if not model then return end
+
+                local primary = model.PrimaryPart
+                    or model:FindFirstChild("HumanoidRootPart")
+                    or model:FindFirstChildWhichIsA("BasePart")
+                if not primary then
+                    model:Destroy()
+                    return
+                end
+                model.PrimaryPart = primary
+
+                if Cfg.VisualizedModel and Cfg.VisualizedModel ~= model then
+                    Cfg.VisualizedModel:Destroy()
+                end
+                Cfg.VisualizedModel = model
+                model.Parent = Items.ViewportFrame
+                model:SetPrimaryPartCFrame(CFrame.new(Vector3.new(0, Cfg.ModelOffset, -8)) * DefaultAngle)
+            end
+
+            AttachModel(PrepareModel(Cfg.Model))
 
             -- Gay
                 local Dragging = false
                 local MousePos = nil
                 local Sensitivity = 0.01
-                local Angle = CFrame.Angles(0, math.rad(-180), 0)
+                local Angle = DefaultAngle
                 local Cache = Angle 
                 
                 Items.ViewportFrame.InputBegan:Connect(function(input)
@@ -7330,13 +7361,15 @@
                 Items.ViewportFrame.InputEnded:Connect(function(input)
                     if input.UserInputType == Enum.UserInputType.MouseButton1 then
                         Dragging = false
-                        Cfg.VisualizedModel:SetPrimaryPartCFrame(CFrame.new(Vector3.new(0, Cfg.ModelOffset, -8)) * CFrame.Angles(0, math.rad(-180), 0))
-                        Angle = CFrame.Angles(0, math.rad(-180), 0)
+                        Angle = DefaultAngle
+                        if Cfg.VisualizedModel then
+                            Cfg.VisualizedModel:SetPrimaryPartCFrame(CFrame.new(Vector3.new(0, Cfg.ModelOffset, -8)) * Angle)
+                        end
                     end
                 end)
 
                 Library:Connection(InputService.InputChanged, function(input)
-                    if Dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+                    if Dragging and input.UserInputType == Enum.UserInputType.MouseMovement and Cfg.VisualizedModel then
                         local delta = input.Position - MousePos
                         MousePos = input.Position
                         Angle *= CFrame.Angles(0, delta.X * Sensitivity, 0)
@@ -7344,9 +7377,23 @@
                     end
                 end)
 
+                function Cfg.SetModel(model)
+                    local prepared = PrepareModel(model or Cfg.Model)
+                    if not prepared then return false end
+                    Cfg.Model = model or Cfg.Model
+                    AttachModel(prepared)
+                    Angle = DefaultAngle
+                    Cache = Angle
+                    if Cfg.VisualizedModel then
+                        Cfg.VisualizedModel:SetPrimaryPartCFrame(CFrame.new(Vector3.new(0, Cfg.ModelOffset, -8)) * Angle)
+                    end
+                    return true
+                end
+
                 Items.Outline.MouseButton1Click:Connect(Cfg.FlipPage)
 
                 Library:Connection(RunService.RenderStepped, function()	
+                    if not Cfg.VisualizedModel then return end
                     local Pos, Size = Math:Solve(Cfg.VisualizedModel, Items.ViewportFrame, Items.Camera)
                     Items.Box.Position = Pos
                     Items.Box.Size = Size
